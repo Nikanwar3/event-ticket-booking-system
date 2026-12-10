@@ -10,3 +10,4 @@ backend/tests/test.db-journal
 .DS_Store
 coverage/
 frontend/dist/
+backend/prisma/tests/

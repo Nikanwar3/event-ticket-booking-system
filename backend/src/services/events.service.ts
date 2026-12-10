@@ -1,6 +1,9 @@
 import prisma from '../db/client';
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors';
-import { EVENT_CATEGORIES } from '../utils/constants';
+import { EVENT_CATEGORIES, EventCategory } from '../utils/constants';
+
+const isEventCategory = (value: string): value is EventCategory =>
+  (EVENT_CATEGORIES as readonly string[]).includes(value);
 
 export interface EventInput {
   eventCode?: string;
@@ -41,7 +44,7 @@ const validateEventFields = (input: EventInput, { partial }: { partial: boolean 
     }
   }
 
-  if (input.category !== undefined && !EVENT_CATEGORIES.includes(input.category as never)) {
+  if (input.category !== undefined && !isEventCategory(input.category)) {
     throw new ValidationError(`category must be one of: ${EVENT_CATEGORIES.join(', ')}`);
   }
 
@@ -73,11 +76,26 @@ const ensureEventCodeIsFree = async (eventCode: string, excludeId?: string) => {
   }
 };
 
+// Maps only the fields present on `input` to Prisma column values, so the
+// same helper works for a partial update payload without repeating a
+// per-field ternary for each of the seven event columns.
+const pickDefinedEventFields = (input: EventInput): Partial<Record<keyof EventInput, unknown>> => {
+  const data: Partial<Record<keyof EventInput, unknown>> = {};
+  if (input.eventCode !== undefined) data.eventCode = input.eventCode;
+  if (input.name !== undefined) data.name = input.name;
+  if (input.venue !== undefined) data.venue = input.venue;
+  if (input.category !== undefined) data.category = input.category;
+  if (input.dateTime !== undefined) data.dateTime = new Date(input.dateTime);
+  if (input.ticketPrice !== undefined) data.ticketPrice = input.ticketPrice;
+  if (input.seatsAvailable !== undefined) data.seatsAvailable = input.seatsAvailable;
+  return data;
+};
+
 export const createEvent = async (input: EventInput) => {
   validateEventFields(input, { partial: false });
   await ensureEventCodeIsFree(input.eventCode as string);
 
-  const event = await prisma.event.create({
+  return prisma.event.create({
     data: {
       eventCode: input.eventCode as string,
       name: input.name as string,
@@ -88,8 +106,6 @@ export const createEvent = async (input: EventInput) => {
       seatsAvailable: input.seatsAvailable as number,
     },
   });
-
-  return event;
 };
 
 export const listUpcomingEvents = async () => {
@@ -97,6 +113,16 @@ export const listUpcomingEvents = async () => {
     where: { dateTime: { gte: new Date() } },
     orderBy: { dateTime: 'asc' },
   });
+};
+
+// Builds a Prisma { gte, lte } range filter from optional bounds, or
+// undefined if neither bound was supplied.
+const buildRange = <T>(from: T | undefined, to: T | undefined): { gte?: T; lte?: T } | undefined => {
+  if (from === undefined && to === undefined) return undefined;
+  return {
+    ...(from !== undefined ? { gte: from } : {}),
+    ...(to !== undefined ? { lte: to } : {}),
+  };
 };
 
 export const searchEvents = async (filters: SearchFilters) => {
@@ -111,18 +137,18 @@ export const searchEvents = async (filters: SearchFilters) => {
   if (filters.category) {
     where.category = filters.category;
   }
-  if (filters.dateFrom || filters.dateTo) {
-    where.dateTime = {
-      ...(filters.dateFrom ? { gte: new Date(filters.dateFrom) } : {}),
-      ...(filters.dateTo ? { lte: new Date(filters.dateTo) } : {}),
-    };
-  }
-  if (filters.minPrice || filters.maxPrice) {
-    where.ticketPrice = {
-      ...(filters.minPrice ? { gte: Number(filters.minPrice) } : {}),
-      ...(filters.maxPrice ? { lte: Number(filters.maxPrice) } : {}),
-    };
-  }
+
+  const dateRange = buildRange(
+    filters.dateFrom ? new Date(filters.dateFrom) : undefined,
+    filters.dateTo ? new Date(filters.dateTo) : undefined
+  );
+  if (dateRange) where.dateTime = dateRange;
+
+  const priceRange = buildRange(
+    filters.minPrice ? Number(filters.minPrice) : undefined,
+    filters.maxPrice ? Number(filters.maxPrice) : undefined
+  );
+  if (priceRange) where.ticketPrice = priceRange;
 
   return prisma.event.findMany({ where, orderBy: { dateTime: 'asc' } });
 };
@@ -147,20 +173,10 @@ export const updateEvent = async (id: string, input: EventInput) => {
     await ensureEventCodeIsFree(input.eventCode, id);
   }
 
-  const event = await prisma.event.update({
+  return prisma.event.update({
     where: { id },
-    data: {
-      ...(input.eventCode !== undefined ? { eventCode: input.eventCode } : {}),
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.venue !== undefined ? { venue: input.venue } : {}),
-      ...(input.category !== undefined ? { category: input.category } : {}),
-      ...(input.dateTime !== undefined ? { dateTime: new Date(input.dateTime) } : {}),
-      ...(input.ticketPrice !== undefined ? { ticketPrice: input.ticketPrice } : {}),
-      ...(input.seatsAvailable !== undefined ? { seatsAvailable: input.seatsAvailable } : {}),
-    },
+    data: pickDefinedEventFields(input) as never,
   });
-
-  return event;
 };
 
 export const deleteEvent = async (id: string) => {

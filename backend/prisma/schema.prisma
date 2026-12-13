@@ -3,12 +3,14 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
-// SQLite has no native enum support in Prisma, so roles/categories/status
-// are plain strings constrained by application-level validation (see src/utils/constants.ts).
+// Roles/categories/status are plain strings constrained by application-level
+// validation (see src/utils/constants.ts) rather than native enums — this
+// schema started on SQLite (which has no enum support) and the deployed
+// version moved to Postgres, so string columns were kept for portability.
 
 model User {
   id           String    @id @default(uuid())

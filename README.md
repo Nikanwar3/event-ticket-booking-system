@@ -5,8 +5,12 @@ search and book tickets for events; admins can manage the event catalogue. Built
 with a strict Red → Green → Refactor workflow on the backend, and a responsive
 React/Tailwind frontend on top.
 
-- **Backend:** Node.js, TypeScript, Express, Prisma ORM on SQLite, JWT auth, Jest + Supertest
+- **Backend:** Node.js, TypeScript, Express, Prisma ORM on PostgreSQL, JWT auth, Jest + Supertest
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS, React Router, Axios
+
+> The backend was built TDD-first against SQLite (a real file-based database,
+> not an in-memory store) and later migrated to PostgreSQL to support a
+> stateless cloud deployment — see [Deployment](#deployment).
 
 ## Table of contents
 
@@ -17,6 +21,7 @@ React/Tailwind frontend on top.
 - [API reference](#api-reference)
 - [Screenshots](#screenshots)
 - [Test report](#test-report)
+- [Deployment](#deployment)
 - [My AI Usage](#my-ai-usage)
 
 ## Features
@@ -55,6 +60,8 @@ event-ticket-booking-system/
 │       └── pages/           # Login, Register, Dashboard, MyBookings, Admin
 ├── screenshots/         # App screenshots (see below)
 ├── docs/TEST_REPORT.md  # Full backend test + coverage output
+├── render.yaml          # Render blueprint for deploying the backend
+├── frontend/vercel.json # SPA rewrite rule for Vercel (client-side routing)
 └── prompts/             # Raw Claude Code session transcript (AI usage requirement)
 ```
 
@@ -82,24 +89,28 @@ These are implemented in `backend/src/services/*.ts` and covered by tests in
 ### Prerequisites
 
 - Node.js 20+ and npm
-- No external database server needed — the app uses SQLite (a real, file-based
-  database, not an in-memory store), managed via Prisma migrations.
+- A PostgreSQL database. The fastest zero-install option is a free
+  [Neon](https://neon.tech) project — create one, then create two databases
+  inside it (e.g. `ticketdb` and `ticketdb_test`) so the test suite's
+  `resetDb()` never touches your dev data. A local/Dockerized Postgres works
+  identically — just point `DATABASE_URL` at it instead.
 
 ### Backend
 
 ```bash
 cd backend
 npm install
-cp .env.example .env          # defaults work out of the box
+cp .env.example .env     # fill in DATABASE_URL with your Postgres connection string
 npx prisma generate
-npx prisma migrate deploy      # creates backend/prisma/dev.db and applies the schema
-npm run dev                    # starts the API on http://localhost:4000
+npx prisma db push        # applies the schema to your database (no migration files needed)
+npm run dev                # starts the API on http://localhost:4000
 ```
 
-Run the test suite (spins up a separate SQLite file at `backend/prisma/tests/test.db`):
+Run the test suite (point `backend/.env.test`'s `DATABASE_URL` at your *second*,
+test-only database first):
 
 ```bash
-npm test                 # runs once
+npm test                 # runs once (pretest syncs the test DB schema automatically)
 npm run test:watch       # watch mode
 npm test -- --coverage   # with coverage report
 ```
@@ -177,6 +188,39 @@ has a `test:` commit that adds a failing test suite, followed by a `feat:` commi
 that makes it pass, with a `refactor:` commit cleaning up the events service once
 the booking/cancellation logic was in place.
 
+> This report was captured while the backend ran on SQLite, before the later
+> migration to PostgreSQL for deployment (see below). The test suite is
+> DB-agnostic through Prisma — it exercises the HTTP layer and business rules,
+> not provider-specific SQL — but re-run `npm test` against your own Postgres
+> `DATABASE_URL` to confirm the full suite is still green end-to-end.
+
+## Deployment
+
+The app is designed to deploy as three independent, free-tier pieces: a
+Postgres database (Neon), the API (Render), and the static SPA (Vercel).
+
+1. **Database — [Neon](https://neon.tech):** create a free project, then two
+   databases inside it (e.g. `ticketdb` and `ticketdb_test`). Copy the
+   connection string for `ticketdb` — you'll paste it into Render next.
+2. **Backend — [Render](https://render.com):** New → Blueprint, point it at
+   this repo (it will pick up [`render.yaml`](render.yaml) and set
+   `rootDir: backend` automatically). Fill in the `DATABASE_URL` env var with
+   your Neon connection string when prompted; `JWT_SECRET` is auto-generated.
+   Render runs `prisma db push` as part of the build, so the schema is applied
+   automatically — no separate migration step. Once deployed, note the
+   service URL (e.g. `https://event-ticket-booking-backend.onrender.com`).
+3. **Frontend — [Vercel](https://vercel.com):** Import this repo, set the
+   project's root directory to `frontend`, and set the env var
+   `VITE_API_BASE_URL` to `<your-render-url>/api`. Vercel auto-detects the
+   Vite build; [`vercel.json`](frontend/vercel.json) adds the SPA rewrite rule
+   client-side routes (e.g. `/my-bookings`) need to survive a page refresh.
+4. **Close the loop:** once you have the Vercel URL, set `FRONTEND_ORIGIN` on
+   the Render service to that URL and redeploy, so CORS is scoped to your
+   actual frontend instead of allowing any origin.
+
+Free-tier note: Render's free web services spin down after inactivity, so the
+first request after a quiet period can take 30–60s to wake up.
+
 ## My AI Usage
 
 **Tool used:** Claude Code (Anthropic's CLI agent), model `claude-sonnet-5`. The
@@ -216,6 +260,12 @@ Every commit in this repository's history carries a `Co-authored-by: Claude` tra
   than relying on "it should work" from reading the code.
 - **Documentation.** This README, the test report, and the AI-usage section were
   drafted by Claude Code and reviewed/edited by me.
+- **Deployment prep.** For the optional live demo, Claude Code switched the
+  Prisma datasource from SQLite to PostgreSQL, added env-driven CORS, and
+  wrote the Render/Vercel configs — flagging upfront that it couldn't start a
+  local Postgres in its sandbox to verify the migration (shared-memory
+  restrictions), so that verification happened by actually deploying rather
+  than by assumption.
 
 **Reflection:** The main value was speed on mechanical, well-specified work — test
 scaffolding, CRUD boilerplate, and the repetitive parts of a React admin UI — which

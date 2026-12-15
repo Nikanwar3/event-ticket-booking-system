@@ -100,7 +100,7 @@ These are implemented in `backend/src/services/*.ts` and covered by tests in
 ```bash
 cd backend
 npm install
-cp .env.example .env     # fill in DATABASE_URL with your Postgres connection string
+cp .env.example .env     # fill in DATABASE_URL with your Postgres connection string.
 npx prisma generate
 npx prisma db push        # applies the schema to your database (no migration files needed)
 npm run dev                # starts the API on http://localhost:4000
